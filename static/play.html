@@ -35,6 +35,11 @@
   #thumb { position: absolute; left: 50%; width: 46%; height: 22%; transform: translate(-50%, -50%);
     border-radius: 12px; background: var(--me); opacity: .85; pointer-events: none; transition: height .2s; }
   #thumb.grown { height: 34%; }
+  /* tap: the whole pad is one big button */
+  #tapLabel { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font: 800 44px system-ui, sans-serif; letter-spacing: .08em; color: var(--me); pointer-events: none; }
+  #pad.down { background: var(--panel2); }
+  #pad.down #tapLabel { color: #fff; transform: scale(.96); }
   /* joystick: appears where the finger touches down */
   #base, #knob { position: absolute; border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); }
   #base { width: 150px; height: 150px; border: 3px solid var(--panel2); }
@@ -73,6 +78,7 @@
   <div id="thumb" style="top:50%"></div>
   <div id="base" hidden></div>
   <div id="knob" hidden></div>
+  <div id="tapLabel" hidden></div>
   <div id="padHint"></div>
 </div>
 <div id="actions"></div>
@@ -85,7 +91,8 @@
 'use strict';
 const $ = (s) => document.querySelector(s);
 let ws = null, state = {}, gamePort = null, showGames = false;
-let controls = 'slider', pos = 0.5, stick = [0, 0];
+let controls = 'slider', pos = 0.5, stick = [0, 0], tapButton = null;
+const taps = new Set();  // fingers on the pad in tap mode
 
 // ------------------------------------------------------------ connection
 async function connect() {
@@ -132,8 +139,11 @@ function buildControls(c) {
   builtFor = key;
   controls = (c && c.type) || 'slider';
   const slider = controls === 'slider';
+  tapRelease(); tapButton = controls === 'tap' ? (c.button || 'tap') : null;
   $('#track').hidden = $('#thumb').hidden = !slider;
-  $('#padHint').textContent = slider ? 'Slide your finger up and down' : 'Touch and drag to steer';
+  $('#tapLabel').hidden = !tapButton; $('#tapLabel').textContent = (c && c.label) || 'TAP';
+  $('#padHint').textContent = slider ? 'Slide your finger up and down'
+    : tapButton ? 'Anywhere on this field works' : 'Touch and drag to steer';
   stick = [0, 0]; endStick();
   const box = $('#actions'); box.innerHTML = '';
   ((c && c.buttons) || []).forEach((b) => {
@@ -218,14 +228,32 @@ function onPointer(e, first) {
   flush();
 }
 let dragging = false;
+function tapPress(id) {
+  if (!taps.size) { pad.classList.add('down'); send({ t: 'btn', b: tapButton, down: true }); }
+  taps.add(id);
+}
+function tapUp(id) {
+  if (!taps.delete(id) || taps.size) return;
+  pad.classList.remove('down'); send({ t: 'btn', b: tapButton, down: false });
+}
+function tapRelease() {
+  if (taps.size && tapButton) send({ t: 'btn', b: tapButton, down: false });
+  taps.clear(); pad.classList.remove('down');
+}
 pad.addEventListener('pointerdown', (e) => {
+  if (tapButton) {
+    e.preventDefault(); tapPress(e.pointerId);
+    try { pad.setPointerCapture(e.pointerId); } catch (err) { /* pointerup still arrives */ }
+    return;
+  }
   dragging = true; e.preventDefault(); onPointer(e, true);
   try { pad.setPointerCapture(e.pointerId); } catch (err) { /* keep working without capture */ }
 });
 pad.addEventListener('pointermove', (e) => { if (dragging) onPointer(e, false); });
-const release = () => { dragging = false; if (controls === 'stick') endStick(); };
+const release = (e) => { if (tapButton) { tapUp(e.pointerId); return; } dragging = false; if (controls === 'stick') endStick(); };
 pad.addEventListener('pointerup', release);
 pad.addEventListener('pointercancel', release);
+pad.addEventListener('lostpointercapture', (e) => { if (tapButton) tapUp(e.pointerId); });
 document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 
 // keyboard, for testing from a computer: arrows or WASD, space = first action button
@@ -246,6 +274,7 @@ document.addEventListener('keydown', (e) => {
     if (!keys.size) { lastKeyT = performance.now(); requestAnimationFrame(keyLoop); }
     keys.add(k); if (controls === 'stick') keyStick();
   } else if (k === 'enter' && !$('#start').hidden) $('#start').click();
+  else if (k === ' ' && tapButton && state.phase === 'playing') { e.preventDefault(); if (!e.repeat) tapPress('key'); }
   else if (k === ' ') {
     e.preventDefault();
     const b = $('#actions button');
@@ -256,6 +285,7 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keyup', (e) => {
   const k = e.key.toLowerCase();
   if (dirKeys[k]) { keys.delete(k); if (controls === 'stick') keyStick(); }
+  if (k === ' ' && tapButton) { tapUp('key'); return; }
   if (k === ' ') { const b = $('#actions button'); if (b) { b.classList.remove('down'); send({ t: 'btn', b: b.dataset.b, down: false }); } }
 });
 function keyLoop(t) {

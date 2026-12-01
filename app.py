@@ -45,7 +45,7 @@ VIEWS = {"clock": "Clock", "weather": "Weather", "dashboard": "Clock + weather",
          "opensensemap": "openSenseMap", "test": "Test pattern"}
 
 app = Flask(__name__, static_folder=os.path.join(BASE_DIR, "static"), static_url_path="/static")
-app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024  # big GIF uploads, 1000-frame saves
 driver = None   # type: MatrixDriver
 weather = None  # type: WeatherService
 opensensemap = None  # type: OpenSenseMapService
@@ -221,8 +221,13 @@ def migrate_old_layout():
 @app.errorhandler(400)
 @app.errorhandler(404)
 @app.errorhandler(413)
+@app.errorhandler(500)
 def json_error(err):
-    return jsonify(error=getattr(err, "description", str(err))), err.code
+    if err.code == 413:
+        msg = "file too large (max %d MB)" % (app.config["MAX_CONTENT_LENGTH"] // 2**20)
+    else:
+        msg = getattr(err, "description", str(err))
+    return jsonify(error=msg), err.code
 
 
 # ---------------------------------------------------------- endpoints
@@ -303,14 +308,20 @@ def api_screen():
     return resp
 
 
+_frame_counts = {}  # path -> (mtime, frames); avoids re-parsing big GIF animations
+
+
 @app.get("/api/animations")
 def api_list():
     items = []
     for fn in sorted(os.listdir(ANIM_DIR)):
         if fn.endswith(".json"):
             path = os.path.join(ANIM_DIR, fn)
-            n = len(read_json(path, {}).get("frames", []))
-            items.append({"name": fn[:-5], "frames": n, "modified": os.path.getmtime(path)})
+            mtime = os.path.getmtime(path)
+            cached = _frame_counts.get(path)
+            if not cached or cached[0] != mtime:
+                cached = _frame_counts[path] = (mtime, len(read_json(path, {}).get("frames", [])))
+            items.append({"name": fn[:-5], "frames": cached[1], "modified": mtime})
     return jsonify(items)
 
 
@@ -322,7 +333,11 @@ def api_get(name):
 @app.put("/api/animations/<name>")
 def api_save(name):
     norm, _ = validate_animation(request.get_json(silent=True))
-    write_json(anim_path(name), norm)
+    try:
+        os.makedirs(ANIM_DIR, exist_ok=True)
+        write_json(anim_path(name), norm)
+    except OSError as exc:
+        abort(500, "could not save: %s" % exc)
     return jsonify(ok=True, name=safe_name(name))
 
 
@@ -349,10 +364,16 @@ def api_import():
     except Exception:
         abort(400, "not an image file")
     W, H = driver.width, driver.height
+    # Long GIFs: keep every n-th frame (and add up the skipped durations) instead
+    # of cutting off the end, so the whole clip fits into MAX_FRAMES.
+    total = getattr(src, "n_frames", 1)
+    step = -(-total // MAX_FRAMES)
     frames = []
-    for frame in ImageSequence.Iterator(src):
-        if len(frames) >= MAX_FRAMES:
-            break
+    for i, frame in enumerate(ImageSequence.Iterator(src)):
+        dur = int(frame.info.get("duration", 100) or 100)
+        if i % step and frames:
+            frames[-1]["duration"] = min(60000, frames[-1]["duration"] + max(20, dur))
+            continue
         rgba = frame.convert("RGBA")
         img = Image.alpha_composite(Image.new("RGBA", rgba.size, (0, 0, 0, 255)), rgba).convert("RGB")
         sw, sh = img.size
@@ -364,9 +385,8 @@ def api_import():
         img = img.resize((tw, th), Image.NEAREST if tw >= sw else Image.LANCZOS)
         out = Image.new("RGB", (W, H))
         out.paste(img, ((W - tw) // 2, (H - th) // 2))
-        dur = int(frame.info.get("duration", 100) or 100)
         frames.append({"data": encode_image(out), "duration": max(20, dur)})
-    return jsonify(frames=frames, loop=True)
+    return jsonify(frames=frames, loop=True, source_frames=total)
 
 
 @app.post("/api/capture")

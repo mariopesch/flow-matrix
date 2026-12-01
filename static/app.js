@@ -4,6 +4,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 
 let W = 96, H = 32;
+const MAX_FRAMES = 1000;
 const S = {
   frames: [], cur: 0, tool: 'pen', color: [255, 0, 0],
   undo: [], redo: [], playing: null, playingName: null,
@@ -569,7 +570,9 @@ function wire() {
   $('#save').onclick = async () => {
     const name = $('#animName').value.trim();
     if (!name) { toast('Enter a name first', true); $('#animName').focus(); return; }
-    try { const r = await api('PUT', '/api/animations/' + encodeURIComponent(name), serialize()); $('#animName').value = r.name; toast('Saved ' + r.name); refreshLibrary(); }
+    if (S.frames.length > MAX_FRAMES) { toast(`Too many frames (${S.frames.length}, max ${MAX_FRAMES}). Delete some first.`, true); return; }
+    toast('Saving…');
+    try { const r = await api('PUT', '/api/animations/' + encodeURIComponent(name), serialize()); $('#animName').value = r.name; S.undo = []; toast(`Saved ${r.name} (${S.frames.length} frames)`); refreshLibrary(); }
     catch (e) { toast(e.message, true); }
   };
   $('#playCurrent').onclick = async () => {
@@ -660,7 +663,10 @@ function wire() {
     try {
       const r = await api('POST', '/api/import', fd);
       addFrames(r.frames.map((x) => ({ px: b64decode(x.data), duration: x.duration })));
-      toast(`Added ${r.frames.length} frame(s)`);
+      let msg = `Added ${r.frames.length} frame(s)`;
+      if (r.source_frames > r.frames.length) msg += ` (GIF has ${r.source_frames}, every ${Math.ceil(r.source_frames / r.frames.length)}. kept)`;
+      if (S.frames.length > MAX_FRAMES) { toast(msg + ` - now ${S.frames.length} frames, max ${MAX_FRAMES} can be saved`, true); return; }
+      toast(msg);
     } catch (err) { toast(err.message, true); }
   };
   $('#makeText').onclick = () => {

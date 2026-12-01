@@ -74,6 +74,7 @@ class Game(Scene):
     players = "1"            # shown in the game list, e.g. "1" or "1-4"
     max_players = 1
     controls = {"type": "slider"}   # phone layout: slider | stick (+ "buttons": [...])
+                                  # or tap: the whole pad is one button {"type": "tap", "button": "x"}
     FPS = 50
     OVER_SECONDS = 15
     COLORS = COLORS

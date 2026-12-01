@@ -1,13 +1,16 @@
 """Phone-controlled games. Add a game by subclassing base.Game and listing it here."""
 from . import base
 from .bricks import BrickStorm
+from .flutter import FlutterGates
 from .hub import GameHub
 from .meteors import MeteorDrift
 from .paddle import PaddleDuel
+from .rocket import RocketRun
 from .swarm import SwarmSiege
 from .trails import GlowTrails
 
-GAMES = {cls.id: cls for cls in (PaddleDuel, GlowTrails, BrickStorm, MeteorDrift, SwarmSiege)}
+GAMES = {cls.id: cls for cls in (PaddleDuel, GlowTrails, BrickStorm, MeteorDrift, SwarmSiege,
+                                     FlutterGates, RocketRun)}
 
 
 def catalog():
