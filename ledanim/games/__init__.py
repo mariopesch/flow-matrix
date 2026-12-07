@@ -2,6 +2,7 @@
 from . import base
 from .bricks import BrickStorm
 from .flutter import FlutterGates
+from .gems import GemClash
 from .hub import GameHub
 from .meteors import MeteorDrift
 from .paddle import PaddleDuel
@@ -10,7 +11,7 @@ from .swarm import SwarmSiege
 from .trails import GlowTrails
 
 GAMES = {cls.id: cls for cls in (PaddleDuel, GlowTrails, BrickStorm, MeteorDrift, SwarmSiege,
-                                     FlutterGates, RocketRun)}
+                                     FlutterGates, RocketRun, GemClash)}
 
 
 def catalog():
